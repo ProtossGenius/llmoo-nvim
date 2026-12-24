@@ -19,6 +19,10 @@ Neovim plugin for the strongly-typed **`.oom`** neural network architecture DSL 
     - `k`: Keep current `fn arch` (leaves `E056` diagnostic without re-popping until edited)
     - `q` / `<Esc>`: Close preview
   - Use `:OomSyncUse!` to apply a conflict immediately without opening the diff preview.
+- **Per-Symbol Relational `arch` Color Highlighting (`oom/archHighlights`)**:
+  - Every `arch` parameter (`let`) and weight/cache/prefix/layer receives its own distinct Golden-Angle background color across the entire `.oom` file (subtle dark tint at rest, keeping syntax readable).
+  - Moving the cursor onto any `arch` parameter or weight illuminates that symbol and all dimensionally related weights/parameters in vivid bright colors in pure Lua (< 0.1 ms, zero LSP roundtrip).
+  - Resists `:colorscheme` changes and can be toggled anytime via `:OomToggleArchHighlight`.
 - **Format-on-Save & New File Skeleton**:
   - Synchronous `oom-lsp` formatting on `BufWritePre`.
   - Auto-populates a 3-function `.oom` skeleton (`@arch`, `fn arch`, `fn forward`, `fn train`) when opening a brand-new empty `*.oom` file.
@@ -37,6 +41,7 @@ Neovim plugin for the strongly-typed **`.oom`** neural network architecture DSL 
       debounce_ms = 400,         -- TextChanged debounce interval
       format_on_save = true,     -- format *.oom via oom-lsp on save
       inlay_hints = true,        -- enable LSP inlay hints
+      arch_highlight = true,     -- per-symbol dark/bright relational arch highlights
       skeleton_on_new_file = true,
       on_attach = nil,           -- optional function(client, bufnr)
     })
@@ -51,3 +56,4 @@ Neovim plugin for the strongly-typed **`.oom`** neural network architecture DSL 
 | `:OomSyncUse` | Sync `@use("...")` with `fn arch` (opens floating unified-diff preview on `E056` conflict) |
 | `:OomSyncUse!` | Sync `@use("...")` and immediately overwrite `fn arch` on conflict (preserving `@use`) |
 | `:OomExpandUse` | Alias for `:OomSyncUse` |
+| `:OomToggleArchHighlight` | Toggle per-symbol dark/bright relational highlighting for `arch` parameters & weights |

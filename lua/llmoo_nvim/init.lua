@@ -11,6 +11,7 @@ local default_opts = {
   debounce_ms = 400,
   format_on_save = true,
   inlay_hints = true,
+  arch_highlight = true,
   skeleton_on_new_file = true,
   on_attach = nil,
 }
@@ -21,6 +22,13 @@ M._debounce_timers = {}
 M._dismissed_conflicts = {}
 M._active_diff_win = nil
 M._syncing = {}
+M._arch_hl_ns = {
+  dim = vim.api.nvim_create_namespace('llmoo_oom_arch_hl_dim'),
+  bright = vim.api.nvim_create_namespace('llmoo_oom_arch_hl_bright'),
+}
+M._arch_hl_state = {}
+M._arch_hl_timers = {}
+M._arch_hl_defs = {}
 
 local function file_mtime_ns(path)
   if not path or path == '' then
@@ -149,6 +157,359 @@ local function get_oom_client(bufnr)
   return clients and clients[1] or nil
 end
 
+-- ============================================================================
+-- Arch Parameter & Weight Per-Symbol Dark/Bright Relational Highlighting
+-- ============================================================================
+
+local function ensure_arch_dim_hl(hex)
+  if type(hex) ~= 'string' or hex == '' then
+    return nil
+  end
+  local name = 'OomArchDim_' .. hex:gsub('^#', ''):lower()
+  if not M._arch_hl_defs[name] then
+    local spec = { bg = hex }
+    M._arch_hl_defs[name] = spec
+    pcall(vim.api.nvim_set_hl, 0, name, spec)
+  end
+  return name
+end
+
+local function ensure_arch_bright_hl(bg_hex, fg_hex)
+  if type(bg_hex) ~= 'string' or bg_hex == '' then
+    return nil
+  end
+  local fg = (type(fg_hex) == 'string' and fg_hex ~= '') and fg_hex or '#ffffff'
+  local name = 'OomArchBright_' .. bg_hex:gsub('^#', ''):lower()
+  local spec = M._arch_hl_defs[name]
+  if not spec or spec.fg ~= fg then
+    spec = { bg = bg_hex, fg = fg, bold = true }
+    M._arch_hl_defs[name] = spec
+    pcall(vim.api.nvim_set_hl, 0, name, spec)
+  end
+  return name
+end
+
+local function reapply_arch_hl_groups()
+  for name, spec in pairs(M._arch_hl_defs) do
+    pcall(vim.api.nvim_set_hl, 0, name, spec)
+  end
+end
+
+local function stop_arch_hl_timer(bufnr)
+  local t = M._arch_hl_timers[bufnr]
+  if t then
+    pcall(t.stop, t)
+    pcall(t.close, t)
+    M._arch_hl_timers[bufnr] = nil
+  end
+end
+
+local function clamp_range_to_lines(lines, r)
+  if type(r) ~= 'table' or type(r.start) ~= 'table' or type(r['end']) ~= 'table' then
+    return nil
+  end
+  local sr = tonumber(r.start.line)
+  local sc = tonumber(r.start.character)
+  local er = tonumber(r['end'].line)
+  local ec = tonumber(r['end'].character)
+  local line_count = #lines
+  if not (sr and sc and er and ec) or line_count <= 0 then
+    return nil
+  end
+  if sr < 0 or er < sr or sr >= line_count or er >= line_count then
+    return nil
+  end
+  local sline = lines[sr + 1] or ''
+  local eline = lines[er + 1] or ''
+  sc = math.max(0, math.min(sc, #sline))
+  ec = math.max(0, math.min(ec, #eline))
+  if er == sr and ec <= sc then
+    return nil
+  end
+  return sr, sc, er, ec
+end
+
+local function range_contains_pos(r, row0, col0, inclusive_end)
+  if type(r) ~= 'table' or type(r.start) ~= 'table' or type(r['end']) ~= 'table' then
+    return false, 0
+  end
+  local sr = r.start.line or 0
+  local sc = r.start.character or 0
+  local er = r['end'].line or 0
+  local ec = r['end'].character or 0
+  if row0 < sr or row0 > er then
+    return false, 0
+  end
+  if row0 == sr and col0 < sc then
+    return false, 0
+  end
+  if row0 == er then
+    if inclusive_end then
+      if col0 > ec then
+        return false, 0
+      end
+    else
+      if col0 >= ec then
+        return false, 0
+      end
+    end
+  end
+  local sz = (er - sr) * 10000 + math.max(0, ec - sc)
+  return true, sz
+end
+
+local function find_arch_symbol_at_cursor(st, row0, col0, is_insert)
+  local best_id = nil
+  local best_sz = 1e9
+  for _, sym in ipairs(st.symbols or {}) do
+    local trigs = (type(sym.triggerRanges) == 'table' and #sym.triggerRanges > 0) and sym.triggerRanges or sym.ranges
+    for _, r in ipairs(trigs or {}) do
+      local ok, sz = range_contains_pos(r, row0, col0, false)
+      if ok and sz < best_sz then
+        best_sz = sz
+        best_id = sym.id
+      end
+    end
+  end
+  if best_id or not is_insert then
+    return best_id
+  end
+  for _, sym in ipairs(st.symbols or {}) do
+    local trigs = (type(sym.triggerRanges) == 'table' and #sym.triggerRanges > 0) and sym.triggerRanges or sym.ranges
+    for _, r in ipairs(trigs or {}) do
+      local ok, sz = range_contains_pos(r, row0, col0, true)
+      if ok and sz < best_sz then
+        best_sz = sz
+        best_id = sym.id
+      end
+    end
+  end
+  return best_id
+end
+
+local function clear_arch_highlights(bufnr)
+  stop_arch_hl_timer(bufnr)
+  M._arch_hl_state[bufnr] = nil
+  if vim.api.nvim_buf_is_valid(bufnr) then
+    pcall(vim.api.nvim_buf_clear_namespace, bufnr, M._arch_hl_ns.dim, 0, -1)
+    pcall(vim.api.nvim_buf_clear_namespace, bufnr, M._arch_hl_ns.bright, 0, -1)
+  end
+end
+
+local function update_arch_bright_for_buf(bufnr, force)
+  if not vim.api.nvim_buf_is_valid(bufnr) then
+    return
+  end
+  if not M._opts.arch_highlight then
+    pcall(vim.api.nvim_buf_clear_namespace, bufnr, M._arch_hl_ns.bright, 0, -1)
+    return
+  end
+  local st = M._arch_hl_state[bufnr]
+  if not st or not st.symbols then
+    pcall(vim.api.nvim_buf_clear_namespace, bufnr, M._arch_hl_ns.bright, 0, -1)
+    return
+  end
+  if vim.api.nvim_get_current_buf() ~= bufnr then
+    return
+  end
+
+  local ok_cur, pos = pcall(vim.api.nvim_win_get_cursor, 0)
+  if not ok_cur or not pos then
+    return
+  end
+  local row0 = pos[1] - 1
+  local col0 = pos[2]
+  local mode = (vim.api.nvim_get_mode().mode or 'n'):sub(1, 1)
+  local hit_id = find_arch_symbol_at_cursor(st, row0, col0, mode == 'i')
+
+  if not force and hit_id == st.active_id then
+    return
+  end
+  st.active_id = hit_id
+
+  pcall(vim.api.nvim_buf_clear_namespace, bufnr, M._arch_hl_ns.bright, 0, -1)
+  if not hit_id then
+    return
+  end
+
+  local sym = st.by_id and st.by_id[hit_id]
+  if not sym then
+    return
+  end
+
+  local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
+  local rel_ids = (type(sym.relatedIds) == 'table' and #sym.relatedIds > 0) and sym.relatedIds or { hit_id }
+  for _, rid in ipairs(rel_ids) do
+    local rsym = st.by_id[rid]
+    if rsym then
+      local hl = ensure_arch_bright_hl(rsym.brightBg, rsym.brightFg)
+      if hl then
+        for _, r in ipairs(rsym.ranges or {}) do
+          local sr, sc, er, ec = clamp_range_to_lines(lines, r)
+          if sr then
+            pcall(vim.api.nvim_buf_set_extmark, bufnr, M._arch_hl_ns.bright, sr, sc, {
+              end_row = er,
+              end_col = ec,
+              hl_group = hl,
+              priority = 220,
+            })
+          end
+        end
+      end
+    end
+  end
+end
+
+local function apply_arch_highlights(bufnr, symbols)
+  if not vim.api.nvim_buf_is_valid(bufnr) then
+    return
+  end
+  if not M._opts.arch_highlight then
+    clear_arch_highlights(bufnr)
+    return
+  end
+
+  local prev = M._arch_hl_state[bufnr]
+  local seq = prev and prev.seq or 0
+  local by_id = {}
+  local syms = type(symbols) == 'table' and symbols or {}
+  for _, sym in ipairs(syms) do
+    if type(sym) == 'table' and type(sym.id) == 'string' and sym.id ~= '' then
+      by_id[sym.id] = sym
+    end
+  end
+
+  M._arch_hl_state[bufnr] = {
+    seq = seq,
+    symbols = syms,
+    by_id = by_id,
+    active_id = nil,
+  }
+
+  pcall(vim.api.nvim_buf_clear_namespace, bufnr, M._arch_hl_ns.dim, 0, -1)
+  local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
+  for _, sym in ipairs(syms) do
+    local hl = ensure_arch_dim_hl(sym.darkBg)
+    if hl then
+      for _, r in ipairs(sym.ranges or {}) do
+        local sr, sc, er, ec = clamp_range_to_lines(lines, r)
+        if sr then
+          pcall(vim.api.nvim_buf_set_extmark, bufnr, M._arch_hl_ns.dim, sr, sc, {
+            end_row = er,
+            end_col = ec,
+            hl_group = hl,
+            priority = 120,
+            hl_mode = 'combine',
+          })
+        end
+      end
+    end
+  end
+
+  update_arch_bright_for_buf(bufnr, true)
+end
+
+local function request_arch_highlights(bufnr)
+  if not M._opts.arch_highlight or not vim.api.nvim_buf_is_valid(bufnr) then
+    return
+  end
+  local client = get_oom_client(bufnr)
+  if not client then
+    return
+  end
+
+  local st = M._arch_hl_state[bufnr]
+  local next_seq = (st and st.seq or 0) + 1
+  if st then
+    st.seq = next_seq
+  else
+    M._arch_hl_state[bufnr] = { seq = next_seq, symbols = {}, by_id = {}, active_id = nil }
+  end
+
+  local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
+  local src = table.concat(lines, '\n') .. '\n'
+  local params = {
+    textDocument = { uri = vim.uri_from_bufnr(bufnr) },
+    text = src,
+  }
+
+  local function on_resp(err, result)
+    if err or type(result) ~= 'table' then
+      return
+    end
+    vim.schedule(function()
+      if not vim.api.nvim_buf_is_valid(bufnr) or not M._opts.arch_highlight then
+        return
+      end
+      local cur = M._arch_hl_state[bufnr]
+      if cur and cur.seq ~= next_seq then
+        return
+      end
+      apply_arch_highlights(bufnr, result.symbols or {})
+    end)
+  end
+
+  if vim.fn.has('nvim-0.11') == 1 then
+    pcall(client.request, client, 'oom/archHighlights', params, on_resp, bufnr)
+  else
+    pcall(client.request, 'oom/archHighlights', params, on_resp, bufnr)
+  end
+end
+
+local function schedule_arch_highlights(bufnr, delay_ms)
+  if not vim.api.nvim_buf_is_valid(bufnr) then
+    return
+  end
+  if not M._opts.arch_highlight then
+    clear_arch_highlights(bufnr)
+    return
+  end
+  stop_arch_hl_timer(bufnr)
+  local delay = tonumber(delay_ms) or 0
+  if delay <= 0 then
+    request_arch_highlights(bufnr)
+    return
+  end
+  local timer = uv.new_timer()
+  if not timer then
+    request_arch_highlights(bufnr)
+    return
+  end
+  M._arch_hl_timers[bufnr] = timer
+  timer:start(delay, 0, vim.schedule_wrap(function()
+    if M._arch_hl_timers[bufnr] == timer then
+      M._arch_hl_timers[bufnr] = nil
+    end
+    pcall(timer.stop, timer)
+    pcall(timer.close, timer)
+    if vim.api.nvim_buf_is_valid(bufnr) then
+      request_arch_highlights(bufnr)
+    end
+  end))
+end
+
+function M.refresh_arch_highlights(bufnr)
+  bufnr = (bufnr and bufnr ~= 0) and bufnr or vim.api.nvim_get_current_buf()
+  schedule_arch_highlights(bufnr, 0)
+end
+
+function M.toggle_arch_highlights()
+  M._opts.arch_highlight = not M._opts.arch_highlight
+  for _, bufnr in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.api.nvim_buf_is_loaded(bufnr) and vim.bo[bufnr].filetype == 'oom' then
+      if M._opts.arch_highlight then
+        schedule_arch_highlights(bufnr, 0)
+      else
+        clear_arch_highlights(bufnr)
+      end
+    end
+  end
+  vim.notify(
+    'llmoo-nvim: arch parameter/weight relational highlights ' .. (M._opts.arch_highlight and 'enabled' or 'disabled'),
+    vim.log.levels.INFO
+  )
+end
+
 local function has_complete_use_directive(src)
   return src:find('@use%s*%(%s*"[^"]+"%s*%)') ~= nil
 end
@@ -180,6 +541,9 @@ local function apply_new_text_to_buf(bufnr, new_text)
     local row = math.min(cursor[1], #new_lines)
     local col = math.min(cursor[2], #new_lines[row])
     pcall(vim.api.nvim_win_set_cursor, 0, { row, col })
+  end
+  if ok_set and M._opts.arch_highlight then
+    schedule_arch_highlights(bufnr, 0)
   end
 end
 
@@ -567,7 +931,58 @@ function M.setup(opts)
       local client = vim.lsp.get_client_by_id(args.data and args.data.client_id)
       if client and client.name == 'oom_lsp' then
         ensure_cmp_lsp_registered(client)
+        if M._opts.arch_highlight then
+          schedule_arch_highlights(args.buf, 0)
+        end
       end
+    end,
+  })
+
+  vim.api.nvim_create_autocmd('LspDetach', {
+    group = aug,
+    callback = function(args)
+      local client = vim.lsp.get_client_by_id(args.data and args.data.client_id)
+      if client and client.name == 'oom_lsp' then
+        clear_arch_highlights(args.buf)
+      end
+    end,
+  })
+
+  vim.api.nvim_create_autocmd('BufEnter', {
+    group = aug,
+    pattern = '*.oom',
+    callback = function(args)
+      if M._opts.arch_highlight then
+        update_arch_bright_for_buf(args.buf, true)
+        schedule_arch_highlights(args.buf, 0)
+      end
+    end,
+  })
+
+  vim.api.nvim_create_autocmd({ 'TextChanged', 'TextChangedI' }, {
+    group = aug,
+    pattern = '*.oom',
+    callback = function(args)
+      if M._opts.arch_highlight then
+        schedule_arch_highlights(args.buf, 60)
+      end
+    end,
+  })
+
+  vim.api.nvim_create_autocmd({ 'CursorMoved', 'CursorMovedI' }, {
+    group = aug,
+    pattern = '*.oom',
+    callback = function(args)
+      if M._opts.arch_highlight then
+        update_arch_bright_for_buf(args.buf, false)
+      end
+    end,
+  })
+
+  vim.api.nvim_create_autocmd('ColorScheme', {
+    group = aug,
+    callback = function()
+      reapply_arch_hl_groups()
     end,
   })
 
@@ -617,6 +1032,9 @@ function M.setup(opts)
             async = false,
             timeout_ms = 2000,
           })
+          if M._opts.arch_highlight then
+            schedule_arch_highlights(args.buf, 0)
+          end
         end
       end
     end,
@@ -634,6 +1052,7 @@ function M.setup(opts)
       end
       M._dismissed_conflicts[args.buf] = nil
       M._syncing[args.buf] = nil
+      clear_arch_highlights(args.buf)
     end,
   })
 
@@ -659,6 +1078,12 @@ function M.setup(opts)
     end, {
       bang = true,
       desc = 'Alias for :OomSyncUse (syncs @use("...") with fn arch while keeping @use)',
+    })
+
+    vim.api.nvim_create_user_command('OomToggleArchHighlight', function()
+      M.toggle_arch_highlights()
+    end, {
+      desc = 'Toggle per-symbol dark/bright relational highlighting for arch parameters and weights',
     })
   end
 end
