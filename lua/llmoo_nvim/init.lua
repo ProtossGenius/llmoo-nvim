@@ -23,7 +23,6 @@ M._dismissed_conflicts = {}
 M._active_diff_win = nil
 M._syncing = {}
 M._arch_hl_ns = {
-  dim = vim.api.nvim_create_namespace('llmoo_oom_arch_hl_dim'),
   bright = vim.api.nvim_create_namespace('llmoo_oom_arch_hl_bright'),
 }
 M._arch_hl_state = {}
@@ -158,21 +157,8 @@ local function get_oom_client(bufnr)
 end
 
 -- ============================================================================
--- Arch Parameter & Weight Per-Symbol Dark/Bright Relational Highlighting
+-- Arch Parameter, Weight & Block Cursor-Only Relational Highlighting
 -- ============================================================================
-
-local function ensure_arch_dim_hl(hex)
-  if type(hex) ~= 'string' or hex == '' then
-    return nil
-  end
-  local name = 'OomArchDim_' .. hex:gsub('^#', ''):lower()
-  if not M._arch_hl_defs[name] then
-    local spec = { bg = hex }
-    M._arch_hl_defs[name] = spec
-    pcall(vim.api.nvim_set_hl, 0, name, spec)
-  end
-  return name
-end
 
 local function ensure_arch_bright_hl(bg_hex, fg_hex)
   if type(bg_hex) ~= 'string' or bg_hex == '' then
@@ -291,7 +277,6 @@ local function clear_arch_highlights(bufnr)
   stop_arch_hl_timer(bufnr)
   M._arch_hl_state[bufnr] = nil
   if vim.api.nvim_buf_is_valid(bufnr) then
-    pcall(vim.api.nvim_buf_clear_namespace, bufnr, M._arch_hl_ns.dim, 0, -1)
     pcall(vim.api.nvim_buf_clear_namespace, bufnr, M._arch_hl_ns.bright, 0, -1)
   end
 end
@@ -310,6 +295,8 @@ local function update_arch_bright_for_buf(bufnr, force)
     return
   end
   if vim.api.nvim_get_current_buf() ~= bufnr then
+    st.active_id = nil
+    pcall(vim.api.nvim_buf_clear_namespace, bufnr, M._arch_hl_ns.bright, 0, -1)
     return
   end
 
@@ -385,26 +372,6 @@ local function apply_arch_highlights(bufnr, symbols)
     by_id = by_id,
     active_id = nil,
   }
-
-  pcall(vim.api.nvim_buf_clear_namespace, bufnr, M._arch_hl_ns.dim, 0, -1)
-  local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
-  for _, sym in ipairs(syms) do
-    local hl = ensure_arch_dim_hl(sym.darkBg)
-    if hl then
-      for _, r in ipairs(sym.ranges or {}) do
-        local sr, sc, er, ec = clamp_range_to_lines(lines, r)
-        if sr then
-          pcall(vim.api.nvim_buf_set_extmark, bufnr, M._arch_hl_ns.dim, sr, sc, {
-            end_row = er,
-            end_col = ec,
-            hl_group = hl,
-            priority = 120,
-            hl_mode = 'combine',
-          })
-        end
-      end
-    end
-  end
 
   update_arch_bright_for_buf(bufnr, true)
 end
@@ -505,7 +472,7 @@ function M.toggle_arch_highlights()
     end
   end
   vim.notify(
-    'llmoo-nvim: arch parameter/weight relational highlights ' .. (M._opts.arch_highlight and 'enabled' or 'disabled'),
+    'llmoo-nvim: cursor-only arch parameter/weight/block highlights ' .. (M._opts.arch_highlight and 'enabled' or 'disabled'),
     vim.log.levels.INFO
   )
 end
@@ -959,6 +926,20 @@ function M.setup(opts)
     end,
   })
 
+  vim.api.nvim_create_autocmd('BufLeave', {
+    group = aug,
+    pattern = '*.oom',
+    callback = function(args)
+      local st = M._arch_hl_state[args.buf]
+      if st then
+        st.active_id = nil
+      end
+      if vim.api.nvim_buf_is_valid(args.buf) then
+        pcall(vim.api.nvim_buf_clear_namespace, args.buf, M._arch_hl_ns.bright, 0, -1)
+      end
+    end,
+  })
+
   vim.api.nvim_create_autocmd({ 'TextChanged', 'TextChangedI' }, {
     group = aug,
     pattern = '*.oom',
@@ -1083,7 +1064,7 @@ function M.setup(opts)
     vim.api.nvim_create_user_command('OomToggleArchHighlight', function()
       M.toggle_arch_highlights()
     end, {
-      desc = 'Toggle per-symbol dark/bright relational highlighting for arch parameters and weights',
+      desc = 'Toggle cursor-only per-symbol relational highlighting for arch parameters, weights, and blocks',
     })
   end
 end

@@ -4,7 +4,7 @@ Neovim plugin for the strongly-typed **`.oom`** neural network architecture DSL 
 
 ## Features
 
-- **Filetype & Syntax Highlighting**: Full `.oom` syntax highlighting (`#!/usr/bin/env llmoo` shebang, `#` & `//` & `/* ... */` comments, `@use`, `@arch`, `@optimize`, `MoeSchedule`, `ServingSchedule`, `Layer`, `topk`, `dispatch_experts`, `import ... as ... mapping { ... }`, all built-in + 27 mainstream tensor ops, dtypes, caches, initializers).
+- **Filetype & Syntax Highlighting**: Full `.oom` syntax highlighting (`#!/usr/bin/env llmoo` shebang, `#` & `//` & `/* ... */` comments, `@use`, `@arch`, `@optimize`, `MoeSchedule`, `ServingSchedule`, `Layer`, `topk`, `dispatch_experts`, `import ... as ...`, `block ... mapping { ... };`, all built-in + 27 mainstream tensor ops, dtypes, caches, initializers).
 - **Zero-Config `oom-lsp` Integration**:
   - Automatically resolves `oom-lsp` (`build/oom-lsp` when newer than `~/.local/bin/oom-lsp`, `~/.local/bin/oom-lsp`, `PATH`, `build_mlx/oom-lsp`, `build_cpu/oom-lsp`, or custom `cmd`).
   - Supports native Neovim 0.11+ `vim.lsp.config` / `vim.lsp.enable` with `< 0.11` fallback.
@@ -19,9 +19,9 @@ Neovim plugin for the strongly-typed **`.oom`** neural network architecture DSL 
     - `k`: Keep current `fn arch` (leaves `E056` diagnostic without re-popping until edited)
     - `q` / `<Esc>`: Close preview
   - Use `:OomSyncUse!` to apply a conflict immediately without opening the diff preview.
-- **Per-Symbol Relational `arch` Color Highlighting (`oom/archHighlights`)**:
-  - Every `arch` parameter (`let`) and weight/cache/prefix/layer receives its own distinct Golden-Angle background color across the entire `.oom` file (subtle dark tint at rest, keeping syntax readable).
-  - Moving the cursor onto any `arch` parameter or weight illuminates that symbol and all dimensionally related weights/parameters in vivid bright colors in pure Lua (< 0.1 ms, zero LSP roundtrip).
+- **Cursor-Only Relational `arch` Color Highlighting (`oom/archHighlights`)**:
+  - Zero resting/idle background tint: when the cursor is not on an `arch` parameter, weight, cache, prefix, layer, or `block` symbol, **0** highlight extmarks are rendered in the buffer.
+  - Only when the cursor rests on an `arch` parameter, weight, cache, prefix, layer, or `block` symbol, illuminates all occurrences of that symbol and all dimensionally related symbols (`relatedIds`) in vivid per-symbol Golden-Angle colors in pure Lua (< 0.1 ms, zero LSP roundtrip).
   - Resists `:colorscheme` changes and can be toggled anytime via `:OomToggleArchHighlight`.
 - **Format-on-Save & New File Skeleton**:
   - Synchronous `oom-lsp` formatting on `BufWritePre`.
@@ -41,7 +41,7 @@ Neovim plugin for the strongly-typed **`.oom`** neural network architecture DSL 
       debounce_ms = 400,         -- TextChanged debounce interval
       format_on_save = true,     -- format *.oom via oom-lsp on save
       inlay_hints = true,        -- enable LSP inlay hints
-      arch_highlight = true,     -- per-symbol dark/bright relational arch highlights
+      arch_highlight = true,     -- cursor-only per-symbol relational arch highlights
       skeleton_on_new_file = true,
       on_attach = nil,           -- optional function(client, bufnr)
     })
@@ -56,4 +56,4 @@ Neovim plugin for the strongly-typed **`.oom`** neural network architecture DSL 
 | `:OomSyncUse` | Sync `@use("...")` with `fn arch` (opens floating unified-diff preview on `E056` conflict) |
 | `:OomSyncUse!` | Sync `@use("...")` and immediately overwrite `fn arch` on conflict (preserving `@use`) |
 | `:OomExpandUse` | Alias for `:OomSyncUse` |
-| `:OomToggleArchHighlight` | Toggle per-symbol dark/bright relational highlighting for `arch` parameters & weights |
+| `:OomToggleArchHighlight` | Toggle cursor-only per-symbol relational highlighting for `arch` parameters, weights & blocks |
