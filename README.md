@@ -4,7 +4,7 @@ Neovim plugin for the strongly-typed **`.oom`** neural network architecture DSL 
 
 ## Features
 
-- **Filetype & Syntax Highlighting**: Full `.oom` syntax highlighting (`@use`, `@arch`, `import ... as ... mapping { ... }`, all built-in + 27 mainstream tensor ops, dtypes, caches, initializers).
+- **Filetype & Syntax Highlighting**: Full `.oom` syntax highlighting (`#!/usr/bin/env llmoo` shebang, `#` & `//` & `/* ... */` comments, `@use`, `@arch`, `@optimize`, `MoeSchedule`, `ServingSchedule`, `Layer`, `topk`, `dispatch_experts`, `import ... as ... mapping { ... }`, all built-in + 27 mainstream tensor ops, dtypes, caches, initializers).
 - **Zero-Config `oom-lsp` Integration**:
   - Automatically resolves `oom-lsp` (`build/oom-lsp` when newer than `~/.local/bin/oom-lsp`, `~/.local/bin/oom-lsp`, `PATH`, `build_mlx/oom-lsp`, `build_cpu/oom-lsp`, or custom `cmd`).
   - Supports native Neovim 0.11+ `vim.lsp.config` / `vim.lsp.enable` with `< 0.11` fallback.
