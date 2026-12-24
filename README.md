@@ -4,14 +4,14 @@ Neovim plugin for the strongly-typed **`.oom`** neural network architecture DSL 
 
 ## Features
 
-- **Filetype & Syntax Highlighting**: Full `.oom` syntax highlighting (`#!/usr/bin/env llmoo` shebang, `#` & `//` & `/* ... */` comments, `@use`, `@arch`, `@optimize`, `MoeSchedule`, `ServingSchedule`, `Layer`, `topk`, `dispatch_experts`, `import ... as ...`, `block ... mapping { ... };`, all built-in + 27 mainstream tensor ops, dtypes, caches, initializers).
+- **Filetype & Syntax Highlighting**: Full `.oom` syntax highlighting (`#!/usr/bin/env llmoo` shebang, `#` & `//` & `/* ... */` comments, `@use("...")`, `@use(forward)`, `@arch`, `@optimize`, `ComputeSchedule`, `MoeSchedule`, `ServingSchedule`, `Layer`, `topk`, `dispatch_experts`, `import ... as ...`, `block ... mapping { ... };`, all built-in + 27 mainstream tensor ops, dtypes, caches, initializers).
 - **Zero-Config `oom-lsp` Integration**:
   - Automatically resolves `oom-lsp` (`build/oom-lsp` when newer than `~/.local/bin/oom-lsp`, `~/.local/bin/oom-lsp`, `PATH`, `build_mlx/oom-lsp`, `build_cpu/oom-lsp`, or custom `cmd`).
   - Supports native Neovim 0.11+ `vim.lsp.config` / `vim.lsp.enable` with `< 0.11` fallback.
   - Immediate `nvim-cmp` registration with concrete domain-type badges (`[2D Tensor]`, `[3D Tensor]`, `[N-D Tensor]`, `[KV Cache]`, `[Op]`, etc.) and live inlay hints.
-- **Persistent `@use("...")` Auto-Sync & Conflict Diff Preview**:
-  - Never deletes `@use("...")` (keeps `@use("...")` directly above `fn arch`).
-  - Automatically pulls model headers on `InsertLeave`, debounced `TextChanged` (400ms), `BufWritePre`, or `:OomSyncUse` (`:OomExpandUse`).
+- **Persistent `@use("...")` & `@use(forward)` Auto-Sync & Conflict Diff Preview**:
+  - Never deletes `@use("...")` or `@use(forward)` (keeps `@use(...)` directly above `fn arch`).
+  - Automatically syncs model headers or reverse-inferred `fn forward` declarations on `InsertLeave`, debounced `TextChanged` (400ms), `BufWritePre`, or `:OomSyncUse` (`:OomExpandUse`).
   - Missing `@use` targets are ignored cleanly when `fn arch` is already present.
   - Missing/empty `fn arch` is synthesized automatically right below `@use("...")`.
   - On `E056` conflict between current `fn arch` and the `@use` model header, opens a floating unified-diff preview window with interactive choices:

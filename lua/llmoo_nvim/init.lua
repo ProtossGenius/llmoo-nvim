@@ -479,11 +479,24 @@ end
 
 local function has_complete_use_directive(src)
   return src:find('@use%s*%(%s*"[^"]+"%s*%)') ~= nil
+      or src:find('@use%s*%(%s*forward%s*%)') ~= nil
+end
+
+local function format_use_label(use_path)
+  if use_path == 'forward' then
+    return '@use(forward)'
+  end
+  return '@use("' .. tostring(use_path or '') .. '")'
 end
 
 local function extract_arch_fingerprint(src, use_path)
-  local arch_slice = src:match('(fn%s+arch%s*%b()%s*%->%s*Arch%s*%b{})') or src
-  local key = (use_path or '') .. '\n' .. arch_slice
+  local key
+  if use_path == 'forward' then
+    key = 'forward\n' .. src
+  else
+    local arch_slice = src:match('(fn%s+arch%s*%b()%s*%->%s*Arch%s*%b{})') or src
+    key = (use_path or '') .. '\n' .. arch_slice
+  end
   if vim.fn.exists('*sha256') == 1 then
     return vim.fn.sha256(key)
   end
@@ -524,13 +537,14 @@ end
 local function open_conflict_diff_popup(bufnr, res, conflict_key)
   close_active_diff_win()
 
+  local use_label = format_use_label(res.usePath)
   local diff_text = (type(res.unifiedDiff) == 'string' and res.unifiedDiff ~= '')
     and res.unifiedDiff
-    or ('--- current fn arch\n+++ @use("' .. tostring(res.usePath or '') .. '")\n(diff unavailable)')
+    or ('--- current fn arch\n+++ ' .. use_label .. '\n(diff unavailable)')
 
   local diff_lines = vim.split(diff_text:gsub('\r\n', '\n'):gsub('\n$', ''), '\n', { plain = true })
   local header_lines = {
-    '# @use("' .. tostring(res.usePath or '') .. '") differs from current fn arch (E056)',
+    '# ' .. use_label .. ' differs from current fn arch (E056)',
     '# [a] Apply latest @use (keep @use)   [k] Keep current fn arch   [q/<Esc>] Close',
     '',
   }
@@ -566,7 +580,7 @@ local function open_conflict_diff_popup(bufnr, res, conflict_key)
     col = col,
     style = 'minimal',
     border = 'rounded',
-    title = ' @use("' .. tostring(res.usePath or '') .. '") Conflict (E056) ',
+    title = ' ' .. use_label .. ' Conflict (E056) ',
     title_pos = 'center',
   }
   if vim.fn.has('nvim-0.10') == 1 then
@@ -608,7 +622,7 @@ local function open_conflict_diff_popup(bufnr, res, conflict_key)
     if type(res.newText) == 'string' and res.newText ~= '' then
       apply_new_text_to_buf(bufnr, res.newText)
       vim.notify(
-        'llmoo-nvim: applied latest @use("' .. tostring(res.usePath or '') .. '") to fn arch (kept @use)',
+        'llmoo-nvim: applied latest ' .. use_label .. ' to fn arch (kept @use)',
         vim.log.levels.INFO
       )
     else
@@ -640,7 +654,7 @@ function M.sync_use(bufnr, opts)
   local src = table.concat(lines, '\n') .. '\n'
   if not has_complete_use_directive(src) then
     if opts.notify_noop then
-      vim.notify('llmoo-nvim: no @use("...") directive found in buffer', vim.log.levels.INFO)
+      vim.notify('llmoo-nvim: no @use("...") or @use(forward) directive found in buffer', vim.log.levels.INFO)
     end
     return false
   end
@@ -681,12 +695,13 @@ function M.sync_use(bufnr, opts)
   end
 
   local status = res.status or ''
+  local use_label = format_use_label(res.usePath)
 
   if status == 'inserted' and res.changed and type(res.newText) == 'string' then
     M._dismissed_conflicts[bufnr] = nil
     apply_new_text_to_buf(bufnr, res.newText)
     vim.notify(
-      'llmoo-nvim: synthesized fn arch from @use("' .. tostring(res.usePath or '') .. '") (kept @use)',
+      'llmoo-nvim: synthesized fn arch from ' .. use_label .. ' (kept @use)',
       vim.log.levels.INFO
     )
     return true
@@ -696,7 +711,7 @@ function M.sync_use(bufnr, opts)
     M._dismissed_conflicts[bufnr] = nil
     apply_new_text_to_buf(bufnr, res.newText)
     vim.notify(
-      'llmoo-nvim: applied latest @use("' .. tostring(res.usePath or '') .. '") to fn arch (kept @use)',
+      'llmoo-nvim: applied latest ' .. use_label .. ' to fn arch (kept @use)',
       vim.log.levels.INFO
     )
     return true
@@ -713,7 +728,7 @@ function M.sync_use(bufnr, opts)
           end
         end)
       elseif opts.notify_noop then
-        vim.notify('llmoo-nvim: E056 conflict on @use("' .. tostring(res.usePath or '') .. '")', vim.log.levels.WARN)
+        vim.notify('llmoo-nvim: E056 conflict on ' .. use_label, vim.log.levels.WARN)
       end
     end
     return false
@@ -722,7 +737,7 @@ function M.sync_use(bufnr, opts)
   if status == 'in_sync' then
     M._dismissed_conflicts[bufnr] = nil
     if opts.notify_noop then
-      vim.notify('llmoo-nvim: fn arch is already in sync with @use("' .. tostring(res.usePath or '') .. '")', vim.log.levels.INFO)
+      vim.notify('llmoo-nvim: fn arch is already in sync with ' .. use_label, vim.log.levels.INFO)
     end
     return false
   end
@@ -730,7 +745,7 @@ function M.sync_use(bufnr, opts)
   if status == 'missing_target' then
     if opts.notify_noop then
       vim.notify(
-        'llmoo-nvim: @use("' .. tostring(res.usePath or '') .. '") target not found on disk (ignored; using existing fn arch)',
+        'llmoo-nvim: ' .. use_label .. ' target not found on disk (ignored; using existing fn arch)',
         vim.log.levels.INFO
       )
     end
